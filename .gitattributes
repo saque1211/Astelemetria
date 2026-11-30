@@ -1,0 +1,8 @@
+# Arquivos do Windows ficam com quebra de linha CRLF exatamente como estão no repositório.
+*.bat -text
+*.ps1 -text
+# O resto é texto normal.
+*.lua text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ini text eol=lf
