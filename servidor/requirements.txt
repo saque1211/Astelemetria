@@ -1,0 +1,2 @@
+# Só o QR code precisa de pacote extra; sem ele o servidor funciona e mostra o endereço por escrito.
+segno>=1.6

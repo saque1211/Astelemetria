@@ -30,14 +30,17 @@ BOTAO = "__APP_ASTELEMETRIA_MAIS_VOLTAS"
 class Jogo:
     """Uma execução do jogo com o app carregado."""
 
-    def __init__(self, docs: Path):
+    def __init__(self, docs: Path, servidor_web=None):
+        """`servidor_web(url) -> (status, corpo)` imita o servidor do PC; None = desligado."""
         self.lua = luajit21.LuaRuntime(encoding=None, unpack_returned_tuples=True)
+        self.servidor_web = servidor_web
         g = self.lua.globals()
         g.PY = self.lua.table_from({
             b"fazerZip": self._fazer_zip,
             b"listarZip": self._listar_zip,
             b"listarPasta": self._listar_pasta,
             b"pastaExiste": lambda p: Path(p.decode()).is_dir(),
+            b"webGet": self._web_get,
         })
         self.lua.execute(f"package.path = '{APP}/?.lua;{TESTES}/?.lua;' .. package.path".encode())
         self.lua.execute((TESTES / "host_falso.lua").read_bytes())
@@ -48,6 +51,19 @@ class Jogo:
         self.sim = g.Sim
         self.falso = g.Falso
         self.script = g.script
+
+    def _web_get(self, url):
+        if self.servidor_web is None:
+            return None
+        status, corpo = self.servidor_web(url.decode())
+        return status, corpo.encode("utf-8")
+
+    def textos(self) -> list[str]:
+        t = self.falso.textos
+        return [t[i].decode() for i in range(1, len(t) + 1)]
+
+    def limpar_textos(self):
+        self.lua.execute(b"Falso.textos = {}")
 
     def _fazer_zip(self, entradas):
         buf = io.BytesIO()

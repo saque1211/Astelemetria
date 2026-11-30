@@ -25,6 +25,8 @@ M.CAMPOS = {
   { 'VALIDADE', 'BATIDA_PROFUNDIDADE_MIN', 0, 0, 10 },
   { 'VALIDADE', 'PARADO_NO_BOX_KMH', 3, 0, 50 },
   { 'VALIDADE', 'ESPERA_DADOS_AC_SEGUNDOS', 0.5, 0, 5 },
+
+  { 'SERVIDOR', 'PORTA', 8650, 1024, 65535 },
 }
 
 -- Monta a tabela de configuração.

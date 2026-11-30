@@ -1,16 +1,21 @@
 ﻿# Astelemetria: instalador do app no Assetto Corsa.
 # Rodado pelo instalar.bat. Acha a pasta do jogo, confere o CSP, copia o app
 # e zipa a documentação do CSP (lua-sdk) na Área de Trabalho.
+# Com -Atualizar (usado pelo iniciar.bat): só copia o app se ele mudou, sem
+# perguntar nada; se o jogo estiver aberto ou a pasta não for achada, pula.
 param(
-    [string]$AcPath = ""
+    [string]$AcPath = "",
+    [switch]$Atualizar
 )
 
 $ErrorActionPreference = "Stop"
 $raiz = Split-Path -Parent $PSScriptRoot
 $pastaLog = Join-Path $raiz "logs"
 New-Item -ItemType Directory -Force -Path $pastaLog | Out-Null
-$arquivoLog = Join-Path $pastaLog "instalar.log"
+$arquivoLog = Join-Path $pastaLog $(if ($Atualizar) { "atualizar.log" } else { "instalar.log" })
 Start-Transcript -Path $arquivoLog -Force | Out-Null
+$pastaLocal = Join-Path $env:LOCALAPPDATA "Astelemetria"
+$caminhoSalvo = Join-Path $pastaLocal "caminho_ac.txt"
 
 function Escrever([string]$texto, [string]$cor = "Gray") {
     Write-Host $texto -ForegroundColor $cor
@@ -21,8 +26,24 @@ function Eh-PastaDoAC([string]$pasta) {
     return (Test-Path -LiteralPath (Join-Path $pasta "acs.exe"))
 }
 
+function App-Mudou([string]$origem, [string]$destino) {
+    if (-not (Test-Path -LiteralPath $destino)) { return $true }
+    $base = (Get-Item -LiteralPath $origem).FullName.TrimEnd("\")
+    foreach ($arq in Get-ChildItem -LiteralPath $base -Recurse -File) {
+        $rel = $arq.FullName.Substring($base.Length).TrimStart("\")
+        $outro = Join-Path $destino $rel
+        if (-not (Test-Path -LiteralPath $outro)) { return $true }
+        if ((Get-FileHash -LiteralPath $arq.FullName).Hash -ne (Get-FileHash -LiteralPath $outro).Hash) { return $true }
+    }
+    return $false
+}
+
 function Achar-AC {
     $candidatos = New-Object System.Collections.Generic.List[string]
+    try {
+        $salvo = Get-Content -LiteralPath $caminhoSalvo -TotalCount 1 -ErrorAction Stop
+        if ($salvo) { $candidatos.Add($salvo.Trim()) }
+    } catch { }
     $steam = $null
     foreach ($chave in @("HKCU:\Software\Valve\Steam", "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam", "HKLM:\SOFTWARE\Valve\Steam")) {
         try {
@@ -60,6 +81,30 @@ try {
     Escrever "=== Astelemetria: instalacao ===" "Cyan"
     Escrever ""
 
+    if ($Atualizar) {
+        $ac = $AcPath
+        if (-not (Eh-PastaDoAC $ac)) { $ac = Achar-AC }
+        if (-not (Eh-PastaDoAC $ac)) {
+            Escrever "App do jogo: nao achei a pasta do Assetto Corsa; pulei a atualizacao (rode o instalar.bat uma vez)." "Yellow"
+            exit 0
+        }
+        $origem = Join-Path $raiz "app\Astelemetria"
+        $destino = Join-Path $ac "apps\lua\Astelemetria"
+        if (-not (App-Mudou $origem $destino)) {
+            Escrever "App do jogo: ja esta na versao mais nova." "Green"
+            exit 0
+        }
+        if (Get-Process -Name "acs" -ErrorAction SilentlyContinue) {
+            Escrever "App do jogo tem versao nova, mas o jogo esta aberto: feche o jogo e rode o iniciar.bat de novo para atualizar." "Yellow"
+            exit 0
+        }
+        if (Test-Path -LiteralPath $destino) { Remove-Item -LiteralPath $destino -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path (Join-Path $ac "apps\lua") | Out-Null
+        Copy-Item -LiteralPath $origem -Destination (Join-Path $ac "apps\lua") -Recurse -Force
+        Escrever "App do jogo atualizado em: $destino" "Green"
+        exit 0
+    }
+
     if (Get-Process -Name "acs" -ErrorAction SilentlyContinue) {
         Escrever "O Assetto Corsa esta aberto. Feche o jogo e rode o instalar.bat de novo." "Yellow"
         exit 1
@@ -74,6 +119,8 @@ try {
         $ac = (Read-Host "Pasta do Assetto Corsa").Trim('"', ' ')
     }
     Escrever "Assetto Corsa: $ac" "Green"
+    New-Item -ItemType Directory -Force -Path $pastaLocal | Out-Null
+    Set-Content -LiteralPath $caminhoSalvo -Value $ac -Encoding UTF8
 
     # CSP instalado? (o Content Manager poe a pasta extension e o dwrite.dll)
     $temCsp = (Test-Path -LiteralPath (Join-Path $ac "extension\config")) -and (Test-Path -LiteralPath (Join-Path $ac "dwrite.dll"))

@@ -7,7 +7,7 @@
 -- As regras de volta ficam em src/nucleo.lua (testável fora do jogo); aqui só
 -- ligamos isso ao CSP: leitura do carro, botões, janelas e arquivos.
 
-local VERSAO = '0.1.0'
+local VERSAO = '0.2.0'
 
 local Config = require('src/config')
 local Nucleo = require('src/nucleo')
@@ -87,7 +87,7 @@ local FUNCOES = {
   { 'ac.ControlButton' }, { 'ac.setMessage' }, { 'ac.setClipboardText' },
   { 'ac.getSetupSpinners' }, { 'ac.getCarSetupState' }, { 'ac.INIConfig.load' }, { 'ac.INIConfig.currentSetup' },
   { 'ac.getCarID' }, { 'ac.getCarName' }, { 'ac.getTrackID' }, { 'ac.getTrackLayout' }, { 'ac.getTrackName' },
-  { 'ui.toast' },
+  { 'ui.toast' }, { 'web.get' }, { 'web.timeouts' },
 }
 local faltando, faltandoGrave = {}, {}
 for _, f in ipairs(FUNCOES) do
@@ -437,11 +437,86 @@ end
 local acumulado = 0
 local statusAtual = 'iniciando'
 
+---------------------------------------------------------------------------
+-- Conversa com o servidor do PC (iniciar.bat)
+--
+-- A cada 2 s o app manda o estado (sessão, stint, contador, se está no box)
+-- para http://127.0.0.1:PORTA/api/jogo/sync. A resposta é texto simples:
+--   OK
+--   URL <endereço do celular>
+--   L <linha da pré-análise>      (só quando o carro está no box)
+-- Uma requisição por vez (o CSP deixa no máximo 2 por app). Se o servidor
+-- estiver desligado, tenta de novo a cada 10 s; a gravação não depende dele.
+
+local servidor = { estado = 'desconhecido', linhas = nil, url = nil, ocupado = false, proxima = 1 }
+local INTERVALO_SERVIDOR, INTERVALO_SEM_SERVIDOR = 2, 10
+
+if web and web.timeouts then
+  pcall(web.timeouts, 1000, 1500, 2000, 4000)
+end
+
+local function codificarUrl(texto)
+  return (tostring(texto or ''):gsub('[^%w%-_%.]', function(c) return string.format('%%%02X', c:byte()) end))
+end
+
+local function lerResposta(corpo)
+  local linhas, url = {}, nil
+  for linha in tostring(corpo or ''):gmatch('[^\r\n]+') do
+    if linha:sub(1, 4) == 'URL ' then
+      url = linha:sub(5)
+    elseif linha:sub(1, 2) == 'L ' then
+      linhas[#linhas + 1] = linha:sub(3)
+    end
+  end
+  return linhas, url
+end
+
+-- No box = sem stint em andamento (vale também com o jogo pausado no box).
+local function estaNoBox()
+  return nucleo ~= nil and nucleo.stint == nil and statusAtual ~= 'replay' and statusAtual ~= 'iniciando'
+end
+
+local function conversarComServidor()
+  if servidor.ocupado or relogio < servidor.proxima or not (web and web.get) or not nucleo then return end
+  local p = nucleo:painel()
+  local noBox = estaNoBox()
+  local ultimo = nucleo.stints[#nucleo.stints]
+  local stint = p.stint or (ultimo and ultimo.numero) or 0
+  local cont, meta = p.contadas, p.meta
+  if not p.gravando and ultimo then cont, meta = ultimo.contadas, ultimo.meta end
+  local url = string.format('http://127.0.0.1:%d/api/jogo/sync?sessao=%s&stint=%d&cont=%d&meta=%d&box=%d&grav=%d',
+    cfg.PORTA, codificarUrl(sessao and sessao.id), stint, cont or 0, meta or 0, noBox and 1 or 0, p.gravando and 1 or 0)
+  servidor.ocupado = true
+  local ok, err = pcall(web.get, url, function(erro, resposta)
+    servidor.ocupado = false
+    local antes = servidor.estado
+    if erro or not resposta or resposta.status ~= 200 then
+      servidor.estado = 'offline'
+      servidor.proxima = relogio + INTERVALO_SEM_SERVIDOR
+      if antes ~= 'offline' then Log.info('servidor do PC não respondeu (iniciar.bat ligado?)', tostring(erro or (resposta and resposta.status))) end
+      return
+    end
+    local linhas, urlCelular = lerResposta(resposta.body)
+    servidor.estado = 'ok'
+    servidor.url = urlCelular or servidor.url
+    servidor.linhas = (#linhas > 0) and linhas or (noBox and servidor.linhas or nil)
+    servidor.proxima = relogio + INTERVALO_SERVIDOR
+    if antes ~= 'ok' then Log.info('conectado ao servidor do PC; celular:', tostring(servidor.url)) end
+  end)
+  if not ok then
+    servidor.ocupado = false
+    servidor.estado = 'offline'
+    servidor.proxima = relogio + INTERVALO_SEM_SERVIDOR
+    Log.aviso('web.get falhou:', err)
+  end
+end
+
 function script.update(dt)
   relogio = relogio + dt
   Log.tick(dt)
   if erroFatal or not nucleo then return end
   if sim.isReplayActive then statusAtual = 'replay'; return end
+  conversarComServidor()
   if sim.isPaused then statusAtual = 'pausado'; return end
 
   ctx.t = ctx.t + dt
@@ -524,6 +599,20 @@ function script.windowMain(dt)
     maisVoltas()
   end
 
+  -- pré-análise do servidor, só com o carro parado no box
+  if estaNoBox() then
+    ui.separator()
+    if servidor.estado == 'ok' and servidor.linhas then
+      ui.textColored('PRÉ-ANÁLISE', rgbm(0.4, 0.85, 1, 1))
+      for _, linha in ipairs(servidor.linhas) do ui.textWrapped(linha) end
+    elseif servidor.estado == 'offline' then
+      ui.textColored('Servidor do PC desligado.', COR_CINZA)
+      ui.textWrapped('Dê dois cliques no iniciar.bat para ver a pré-análise aqui e no celular.')
+    elseif #nucleo.voltas > 0 then
+      ui.textColored('Buscando a pré-análise...', COR_CINZA)
+    end
+  end
+
   ui.separator()
   if sessao.zipPronto then
     ui.textColored(string.format('Arquivo: %s (%d voltas)', sessao.nomeZip, sessao.zipVoltas), COR_CINZA)
@@ -553,6 +642,17 @@ function script.windowSettings(dt)
   ui.textWrapped('Sessões: ' .. BASE .. '/sessoes')
   ui.textWrapped('Limites: ' .. ARQ_CONFIG)
   ui.textWrapped('Log: ' .. ARQ_LOG)
+  ui.separator()
+  if servidor.estado == 'ok' and servidor.url then
+    ui.text('Celular (mesmo Wi-Fi):')
+    ui.textWrapped(servidor.url)
+    if ui.button('Copiar endereço do celular') then
+      chamar(ac.setClipboardText, servidor.url)
+      avisarNaTela('Endereço copiado')
+    end
+  else
+    ui.textColored('Servidor do PC: ' .. (servidor.estado == 'offline' and 'desligado (rode o iniciar.bat)' or 'procurando...'), COR_CINZA)
+  end
   ui.separator()
   ui.textColored('CSP ' .. versaoCSP, COR_CINZA)
   if sessao then ui.textColored('Sessão: ' .. sessao.id, COR_CINZA) end

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<title>Astelemetria</title>
+<link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+<header id="topo">
+  <div class="linha-topo">
+    <span class="marca">ASTELEMETRIA</span>
+    <span id="vivo" class="vivo off">sem jogo</span>
+  </div>
+  <div id="titulo" class="titulo">carregando…</div>
+  <div id="subtitulo" class="subtitulo"></div>
+</header>
+
+<main>
+  <section id="aba-pre" class="aba ativa"></section>
+  <section id="aba-mapa" class="aba"></section>
+  <section id="aba-voltas" class="aba"></section>
+  <section id="aba-setup" class="aba"></section>
+  <section id="aba-sessoes" class="aba"></section>
+</main>
+
+<div id="painel" class="painel escondido" role="dialog" aria-modal="true">
+  <div class="painel-caixa">
+    <button id="painel-fechar" class="fechar" aria-label="Fechar">×</button>
+    <div id="painel-conteudo"></div>
+  </div>
+</div>
+
+<nav id="abas">
+  <button data-aba="pre" class="ativa">Pré</button>
+  <button data-aba="mapa">Mapa</button>
+  <button data-aba="voltas">Voltas</button>
+  <button data-aba="setup">Setup</button>
+  <button data-aba="sessoes">Sessões</button>
+</nav>
+<script src="/static/app.js"></script>
+</body>
+</html>

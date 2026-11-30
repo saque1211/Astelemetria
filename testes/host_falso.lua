@@ -191,12 +191,29 @@ _G.ac = {
 }
 
 local function nada() end
+-- textos desenhados nas janelas (para os testes conferirem)
+Falso.textos = {}
+local function guardar(t) if type(t) == 'string' then Falso.textos[#Falso.textos + 1] = t end end
 _G.ui = setmetatable({
   Font = { Huge = 7, Title = 6, Main = 4 },
   Icons = { Confirm = 'confirm', Warning = 'warning' },
   availableSpaceX = function() return 300 end,
   button = function() return false end,
+  text = guardar, textWrapped = guardar, textColored = guardar,
 }, { __index = function() return nada end })
+
+-- web.get vai para uma função Python (PY.webGet) que imita o servidor do PC
+Falso.pedidosWeb = {}
+_G.web = {
+  timeouts = function() end,
+  get = function(url, cb)
+    Falso.pedidosWeb[#Falso.pedidosWeb + 1] = url
+    depois(function()
+      local status, corpo = PY.webGet(url)
+      if status then cb(nil, { status = status, body = corpo, headers = {} }) else cb('sem conexão', nil) end
+    end)
+  end,
+}
 
 _G.script = {}
 

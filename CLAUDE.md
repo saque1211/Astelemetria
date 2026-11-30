@@ -10,7 +10,7 @@ App de telemetria para Assetto Corsa original + CSP, para um usuário que **não
 | Fase | Status | Pronto quando |
 |---|---|---|
 | 1 Gravar | **feita, esperando teste no jogo** | 5 voltas, contador 5/5, arquivo aparece |
-| 2 Analisar (curvas, pré-análise, celular) | não começada | celular mostra mapa e pré-análise bate com o que ele sentiu |
+| 2 Analisar (curvas, pré-análise, celular) | **feita, esperando teste no jogo** | celular mostra mapa e pré-análise bate com o que ele sentiu |
 | 3 Ajustar (gosto, regras, aplicar no box, voltar) | não começada | setup novo carrega e o original fica intacto |
 | 4 Conversar (voz + `claude -p`) | não começada | fala um problema no box e ele responde por voz usando a telemetria |
 
@@ -18,6 +18,7 @@ App de telemetria para Assetto Corsa original + CSP, para um usuário que **não
 - **Sessão = uma sessão do AC** (da entrada na pista até sair/reiniciar), com todos os stints dentro. Um `.zip` por sessão.
 - **Depois da meta continua gravando e contando** (6/5, 7/5...) e segue avisando BOX.
 - **Documentação do CSP:** o usuário escolheu "codar já e conferir depois". O `instalar.bat` cria `lua-sdk.zip` na Área de Trabalho; quando chegar, conferir cada função/campo da lista "Não confirmado" abaixo.
+- **Fase 2 começou antes do teste da Fase 1, a pedido do usuário** ("já vai fazendo a parte dois e qualquer coisa arrumamos"; ele só podia testar no dia seguinte). As duas fases serão testadas juntas. **Fase 3 só depois do teste e do OK dele.**
 - Comunicação Lua ↔ Python (para as Fases 2–4): **arquivos** numa pasta comum para dados pesados (sessões, setups) + **HTTP em 127.0.0.1** com o app Lua perguntando ao servidor a cada 1–2 s (como o telemetrist faz). O app grava mesmo com o Python desligado.
 
 ## Fase 1: o que foi feito
@@ -61,7 +62,7 @@ Fontes: `acc-lua-sdk` (código público; os `.d.lua` gerados completos **só exi
 - **Não confirmado (conferir no lua-sdk.zip):** unidade de `steer` (graus?) e convenção de `gear` (-1 R / 0 N?); unidade de `slipAngle` (graus?) e de `localAngularVelocity` (rad/s?); significado/unidade de `collisionDepth`; se `io.createZipAsync` aceita um nome de arquivo como 1º argumento; versão mínima do CSP para `ac.onLapCompleted` e `io.createZipAsync` (o app não exige versão; avisa no log o que faltar).
 
 ## Testes
-- `pip install lupa` e `python -m unittest discover -s testes -v` (da raiz).
+- `pip install lupa segno` e `python -m unittest discover -s testes -v` (da raiz). 22 testes (Fase 1 e 2).
 - O host falso dá erro em campo inexistente e em global inexistente: nome errado no app aparece no teste.
 - Lembrete: o app espera ~0,5 s depois da linha antes de contar (dados do AC); o simulador roda 1 s extra depois de cada volta.
 
@@ -70,6 +71,27 @@ Fontes: `acc-lua-sdk` (código público; os `.d.lua` gerados completos **só exi
 - `.bat` em ASCII com CRLF; `.ps1` em UTF-8 **com BOM** e CRLF (Windows PowerShell 5.1); `.gitattributes` mantém isso (`-text`).
 - Nunca sobrescrever setups do usuário (Fase 3: sempre `chefe_vN`).
 
-## Próximo (Fase 2, só depois do OK do usuário)
+## Fase 2: o que foi feito
+- **Servidor** `servidor/astelemetria/` (Python ≥ 3.10, só biblioteca padrão + `segno` opcional para QR). `python -m astelemetria [--porta N] [--dados PASTA] [--sem-navegador]`.
+  - `pastas.py`: pasta Documentos real via `SHGetKnownFolderPath` (OneDrive); `ASTELEMETRIA_DADOS` troca a pasta (testes).
+  - `config.py`: lê o mesmo `astelemetria.ini` (seções `[ANALISE]` e `[SERVIDOR]`), com faixas; recarrega se o arquivo mudar.
+  - `sessao.py`: lê `.zip` ou `_parcial/<id>/`; colunas viram listas de float (vazio = NaN); cache por arquivo/mtime; `listar()` com cache de resumo; pasta parcial mais nova que o zip ganha.
+  - `analise/pista.py`: **curvas por G lateral** (média de até 8 voltas em grade de 5 m, limiar = max(`CURVA_FRACAO_G_PICO`×pico P95, `CURVA_G_MIN`), mesmo lado, junta gaps ≤ `CURVA_JUNTAR_M`, descarta < `CURVA_COMPRIMENTO_MIN_M`, gira o sinal para começar numa reta). Ápice = ponto mais lento. Ponto A = max(início − `JANELA_ANTES_M`, meio da reta anterior), saída = fim + `SAIDA_EXTRA_M` sem invadir a próxima, ambos presos dentro da volta. **Mapa salvo em `pistas/<pista[-layout]>.json`** na 1ª sessão com ≥ `MAPA_VOLTAS_MIN` voltas válidas e reutilizado sempre (numeração estável); antes disso é "provisório". Celular pode refazer (`/api/pista/refazer`).
+  - `analise/curvas.py`: por volta e curva: tempo A→saída, começo da freada (freada que termina mais perto do ápice), vel. mínima/marcha/saída, equilíbrio por zona (média |slip| frente ÷ trás nos pontos com |g_lat| ≥ `G_CURVA_MIN`), trava (|slip_ratio| na freada) e patina (|slip_ratio| acelerando na saída) por roda com duração mínima. **Só razões e valores absolutos** → não depende de unidade (graus/rad) nem do sinal.
+  - `analise/preanalise.py`: problema = mesmo (curva, tipo, eixo) em ≥ `PROBLEMA_MIN_VOLTAS` voltas válidas do stint (uma vez por volta); resto vai para "isolados". Incidentes (rodada/batida/corte) viram "Isolado, não é setup". Melhor por curva: volta válida ou invalidada só por incidente longe daquela curva. Texto estilo rádio. Também mudanças de setup entre stints.
+  - `servico.py`: cache da análise por (arquivos, mapa, config) e das medidas por volta; histórico de setups (só `sessao.json`, rápido); salvar sessão (`salvas.json` + `analises/<id>.json`); estado ao vivo vindo do jogo (vale 10 s).
+  - `servidor.py`: `ThreadingHTTPServer` em 0.0.0.0. **Link secreto** (`config/link_celular.txt`, `?t=` ou cookie `ast_t`) para quem não é 127.0.0.1; `/pc`, `/qr.svg` e `/api/jogo/sync` só locais. Rotas: `/`, `/static/{app.js,estilo.css}`, `/api/info`, `/api/sessoes`, `/api/sessao?id=`, `/api/setups?carro=&pista=`, POST `/api/salvar`, POST `/api/pista/refazer`. Log rotativo em `logs/servidor.log`. Prioridade abaixo do normal no Windows. Abre `/pc` (QR) no navegador.
+  - `web/`: página do celular sem dependências (abas Pré, Mapa, Voltas, Setup, Sessões; mapa SVG com x→direita, z→baixo como o map.png do AC; toque na curva abre o melhor). Atualiza a cada 5 s (30 s em sessão antiga).
+- **App do jogo** (0.2.0): a cada 2 s faz `web.get` em `http://127.0.0.1:PORTA/api/jogo/sync?sessao=&stint=&cont=&meta=&box=&grav=` (uma requisição por vez; 10 s se o servidor não responder; `web.timeouts` curtos). Resposta em texto: `OK`, `URL <celular>`, `L <linha>` (linhas só com o carro no box = sem stint em andamento). Mostra a pré-análise na janela quando no box e o endereço do celular na janela Config. `[SERVIDOR] PORTA` entrou no `config.lua`.
+- `iniciar.bat`: acha Python ≥ 3.10 (`py -3` ou `python`, ignora o atalho da Microsoft Store), cria `.venv` na pasta do código, `pip install -r servidor/requirements.txt` (falha não impede), roda `instalar.ps1 -Atualizar` (copia o app só se algum arquivo mudou e o jogo está fechado; caminho do AC salvo em `%LOCALAPPDATA%\Astelemetria\caminho_ac.txt`) e liga o servidor. **Não executado aqui** (sem Windows).
+- Testes: `testes/test_fase2.py` (17) + Fase 1 (5) = 22 passando. `gerador_sessao.py` cria pistas com curvas de raio conhecido e vícios plantados (frente/traseira por zona, trava por roda, patina, incidentes). Integração: app Lua de verdade gravando + `Servico` respondendo o `web.get` + conferência do texto na janela. Teste do link secreto usa o IP de rede da máquina.
+- Desempenho medido: 1ª análise de 20 voltas 1,3 s; volta nova 0,06 s; repetida 1 ms.
+
+### Calibrar com dados reais (pendente)
+- Limiares `RAZAO_SAIDA_FRENTE/TRASEIRA`, `TRAVA_*`, `PATINA_*`, `G_CURVA_MIN` foram escolhidos sem dado real; conferir com a 1ª sessão do usuário (ver distribuição das razões em `medidas` da análise).
+- **Orientação do mapa:** desenhado com x→direita e z→baixo (igual ao telemetrist e ao map.png do AC); pedir ao usuário se apareceu espelhado.
+- Lado da curva (esquerda/direita) **não é mostrado** porque o sinal de `acceleration.x` e a orientação dos eixos não foram confirmados.
+
+## Próximo (Fase 3, só depois do teste e do OK do usuário)
 - Receber `lua-sdk.zip` e conferir a lista "Não confirmado"; ajustar unidades em `src/colunas.lua`.
-- Servidor Python local: leitor da sessão (a partir de `ferramentas/verificar_sessao.py`), detecção de curvas estável por pista (guardar numeração por pista), entrada/meio/saída, saída de frente/traseira, travamento/patinação com repetição ≥ 3 voltas, "onde mandei melhor", página do celular com QR (mesma rede), `.bat` que liga tudo. Limites de análise numa nova seção do mesmo `astelemetria.ini`.
+- Perguntas de gosto (uma por vez), propostas por regras a partir dos `problemas`, até 3 mudanças por rodada, conferir contra `setup.ajustes` (min/max/passo), salvar `chefe_vN.ini` (nunca sobrescrever), carregar só no box com confirmação (`ac.loadSetup`, ver SetupLab), comparar antes/depois e oferecer voltar.
